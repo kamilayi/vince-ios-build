@@ -31,13 +31,15 @@ def pack_bootimg(kernel_path, ramdisk_path, out_path, dtb_path=None, cmdline="co
     tags_addr = base + 0x00000100
     second_addr = base + 0x00f00000
 
-    # Header v0 structure (1632 bytes)
+    # Qualcomm extended boot header (1632 bytes, padded to page_size):
+    # magic[8], 8x u32 sizes/addrs/page_size, header_version, os_version,
+    # name[16], cmdline[512], id[32], extra_cmdline[1024]
     magic = b"ANDROID!"
     kernel_size = len(kernel)
     ramdisk_size = len(ramdisk)
     second_size = len(dtb) if dtb else 0
     header_version = 0
-    os_version = (8 << 25) | (1 << 22)  # Android 8.1 stand-in
+    os_version = 0x0e04111b  # match stock MIUI V9.0.4.0 Android 7.1.2
 
     cmdline_bytes = cmdline.encode("utf-8")[:512].ljust(512, b"\0")
     name_bytes = b"vince-xnu".ljust(16, b"\0")

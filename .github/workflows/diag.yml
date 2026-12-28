@@ -17,11 +17,11 @@ jobs:
           sudo apt-get install -y -qq clang lld llvm
           mkdir -p obj artifacts
           CFLAGS="--target=aarch64-none-elf -O2 -ffreestanding -nostdlib -fno-pic -mgeneral-regs-only -mstrict-align -fno-stack-protector -Wall -Wextra -I shim"
-          for f in start.S shim.c console.c mmu.c fdt.c loader.c; do
+          for f in start.S shim.c console.c mmu.c fdt.c loader.c diag_mmc.c; do
             clang $CFLAGS -c "shim/$f" -o "obj/${f%.*}.o"
           done
           ld.lld -T shim/shim.ld --build-id=none -N -o obj/shim.elf \
-            obj/start.o obj/shim.o obj/console.o obj/mmu.o obj/fdt.o obj/loader.o
+            obj/start.o obj/shim.o obj/console.o obj/mmu.o obj/fdt.o obj/loader.o obj/diag_mmc.o
           llvm-objcopy -O binary obj/shim.elf obj/Image
           END=$(llvm-nm obj/shim.elf | awk '$3 == "_end" { print $1; exit }')
           echo "shim _end=0x$END"

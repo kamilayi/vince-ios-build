@@ -69,6 +69,9 @@ _start:
 	msr	spsel, #1
 	adr	x1, _stack_top
 	mov	sp, x1
+	/* Non-visual execution proof: write marker block to eMMC slack */
+	mov	x0, x19
+	bl	diag_mmc_write
 	adr	x1, vectors
 	msr	vbar_el1, x1
 	isb
