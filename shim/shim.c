@@ -112,7 +112,7 @@ void secondary_main(uint64_t cpu_id)
 void shim_main(void *fdt)
 {
 	/* 1. Paint screen and print initial banner immediately */
-	con_clear(0x00102040); /* Deep navy slate background */
+	con_clear(0x0000cc00); /* DIAG: high-visibility green background */
 
 	con_str("PROJECT", "iOS-SWEET -> Vince Port");
 	con_str("DEVICE",  "Redmi 5 Plus (MSM8953)");
