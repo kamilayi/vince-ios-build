@@ -42,6 +42,7 @@
 
 #define SDHCI_CTRL_DMA_MASK        0x18U
 #define SDHCI_CTRL_SDMA            0x00U
+#define SDHCI_RESET_ALL            0x01U
 
 struct diag_marker {
 	char magic[16];
@@ -65,18 +66,17 @@ static inline void wr16(uintptr_t a, uint16_t v) { *(volatile uint16_t *)a = v; 
 static inline uint8_t rd8(uintptr_t a) { return *(volatile uint8_t *)a; }
 static inline void wr8(uintptr_t a, uint8_t v) { *(volatile uint8_t *)a = v; }
 
-static uint32_t wait_irq(uintptr_t base, uint32_t want, uint32_t *last)
+static uint32_t wait_irq(uintptr_t base, uint32_t want)
 {
-	for (uint32_t i = 0; i < 20000000U; i++) {
+	for (uint32_t i = 0; i < 8000000U; i++) {
 		uint32_t s = rd32(base + SDHCI_INT_STATUS);
-		*last = s;
 		if (s & want)
 			return s;
 		if (s & SDHCI_INT_ERROR)
 			return s;
-		__asm__ volatile("wfe");
+		__asm__ volatile("dsb sy");
 	}
-	return 0;
+	return 0xffffffffU;
 }
 
 void diag_mmc_write(uint64_t dtb)
@@ -104,7 +104,7 @@ void diag_mmc_write(uint64_t dtb)
 	m->cap_hi = rd32(base + SDHCI_CAPABILITIES + 4);
 	m->dtb = dtb;
 
-	/* W1C clear any stale interrupts, select SDMA */
+	/* W1C clear stale interrupts, select SDMA, single 512-byte block */
 	wr32(base + SDHCI_INT_STATUS, 0xffffffffU);
 	wr8(base + SDHCI_HOST_CONTROL, (uint8_t)((rd8(base + SDHCI_HOST_CONTROL) & ~SDHCI_CTRL_DMA_MASK) | SDHCI_CTRL_SDMA));
 	wr16(base + SDHCI_BLOCK_SIZE, 512);
@@ -113,29 +113,32 @@ void diag_mmc_write(uint64_t dtb)
 	step |= 1;
 	m->step = step;
 
-	/* CMD16 SET_BLOCKLEN = 512 */
-	wr32(base + SDHCI_ARGUMENT, 512);
-	wr16(base + SDHCI_TRANSFER_MODE, 0);
-	wr16(base + SDHCI_COMMAND, SDHCI_MAKE_CMD(16, SDHCI_CMD_RESP_SHORT | SDHCI_CMD_CRC | SDHCI_CMD_INDEX));
-	status = wait_irq(base, SDHCI_INT_RESPONSE, &m->status);
-	wr32(base + SDHCI_INT_STATUS, status);
-	if (!(status & SDHCI_INT_RESPONSE)) { m->step = step | 0x100; return; }
-	step |= 2;
+	/* CMD24 WRITE_BLOCK to MARKER_LBA; eMMC default block length is 512 */
+	for (unsigned attempt = 0; attempt < 2; attempt++) {
+		wr32(base + SDHCI_INT_STATUS, 0xffffffffU);
+		wr32(base + SDHCI_ARGUMENT, (uint32_t)MARKER_LBA);
+		wr16(base + SDHCI_TRANSFER_MODE, 0x0001); /* DMA Enable, write, single */
+		wr16(base + SDHCI_COMMAND, SDHCI_MAKE_CMD(24, SDHCI_CMD_RESP_SHORT_BUSY | SDHCI_CMD_DATA | SDHCI_CMD_CRC | SDHCI_CMD_INDEX));
+		status = wait_irq(base, SDHCI_INT_RESPONSE | SDHCI_INT_DATA_END);
+		wr32(base + SDHCI_INT_STATUS, status);
+		m->status = status;
+		if (status != 0xffffffffU && (status & SDHCI_INT_DATA_END)) {
+			step |= 4;
+			break;
+		}
+		step |= (attempt == 0) ? 0x100 : 0x200;
+		m->step = step;
+		wr8(base + SDHCI_SOFTWARE_RESET, SDHCI_RESET_ALL);
+		for (uint32_t i = 0; i < 1000; i++)
+			__asm__ volatile("dsb sy");
+	}
 	m->step = step;
-
-	/* CMD24 WRITE_BLOCK to MARKER_LBA, SDMA, single block, R1b */
-	wr32(base + SDHCI_ARGUMENT, (uint32_t)MARKER_LBA);
-	wr16(base + SDHCI_TRANSFER_MODE, 0x0001); /* DMA Enable, write, single */
-	wr16(base + SDHCI_COMMAND, SDHCI_MAKE_CMD(24, SDHCI_CMD_RESP_SHORT_BUSY | SDHCI_CMD_DATA | SDHCI_CMD_CRC | SDHCI_CMD_INDEX));
-	status = wait_irq(base, SDHCI_INT_RESPONSE | SDHCI_INT_DATA_END, &m->status);
-	wr32(base + SDHCI_INT_STATUS, status);
-	if (!(status & SDHCI_INT_DATA_END)) { m->step = step | 0x200; return; }
-	step |= 4;
 
 	/* Wait for card to deassert busy (DAT0 high) */
 	for (uint32_t i = 0; i < 5000000U; i++) {
 		if (rd32(base + SDHCI_PRESENT_STATE) & 0x00100000U)
 			break;
+		__asm__ volatile("dsb sy");
 	}
 	step |= 8;
 	m->step = step;
