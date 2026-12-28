@@ -112,7 +112,7 @@ jobs:
           rm -f artifacts/ios16-root.img.zst
           cd artifacts && sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          du -sh artifacts
+          du -sh .
 
       - uses: actions/upload-artifact@v4
         with:
