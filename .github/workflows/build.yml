@@ -1,0 +1,131 @@
+name: build-vince-ios
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install host dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld llvm hfsprogs rsync zstd unzip curl python3 python3-pip
+          if ! sudo apt-get install -y -qq apfs-fuse; then
+            echo "apfs-fuse not in apt, building from source"
+            sudo apt-get install -y -qq cmake libfuse3-dev libbz2-dev liblzma-dev libzstd-dev liblz4-dev libicu-dev libssl-dev libcrypto++-dev
+            git clone --depth 1 https://github.com/sgan81/apfs-fuse.git /tmp/apfs-src
+            cmake -S /tmp/apfs-src -B /tmp/apfs-build -DCMAKE_BUILD_TYPE=Release
+            cmake --build /tmp/apfs-build -j"$(nproc)"
+            sudo cmake --install /tmp/apfs-build
+          fi
+          apfs-fuse --help 2>&1 | head -5 || true
+          clang --version | head -2
+          ld.lld --version
+          mkfs.hfsplus -V 2>&1 | head -2 || true
+
+      - name: Download official iPhone X IPSW (Apple CDN)
+        run: |
+          URL='https://updates.cdn-apple.com/2025FallFCS/fullrestores/122-77006/1158E502-D76D-4226-AA06-ED5E30CD1111/iPhone10,3,iPhone10,6_16.7.16_20H392_Restore.ipsw'
+          curl -fL --retry 3 --retry-delay 5 -o /tmp/ipsw.ipsw "$URL"
+          ls -lh /tmp/ipsw.ipsw
+          mkdir -p /tmp/ipsw research/ipsw-x artifacts obj
+          unzip -o /tmp/ipsw.ipsw \
+            '087-86698-044.dmg' '087-86593-047.dmg' '087-86715-047.dmg' \
+            'Firmware/all_flash/DeviceTree.d22ap.im4p' -d /tmp/ipsw
+          ls -lh /tmp/ipsw/*.dmg /tmp/ipsw/Firmware/all_flash/DeviceTree.d22ap.im4p
+          checksum=$(sha256sum /tmp/ipsw.ipsw | cut -d' ' -f1)
+          echo "IPSW_SHA256=$checksum" | tee artifacts/IPSW_SHA256.txt
+          rm -f /tmp/ipsw.ipsw
+
+      - name: Extract real D22AP device tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          VER=$(gh release view --repo blacktop/ipsw --json tagName -q .tagName)
+          echo "ipsw release: $VER"
+          gh release download "$VER" --repo blacktop/ipsw --pattern 'ipsw_Linux_x86_64.tar.gz' -D /tmp
+          tar xzf /tmp/ipsw_Linux_x86_64.tar.gz -C /tmp ipsw
+          /tmp/ipsw img4 im4p extract /tmp/ipsw/Firmware/all_flash/DeviceTree.d22ap.im4p -o research/ipsw-x/d22ap.adt || true
+          ls -lh research/ipsw-x/ || true
+
+      - name: Compile AArch64 boot shim
+        run: |
+          set -e
+          CFLAGS="--target=aarch64-none-elf -O2 -ffreestanding -nostdlib -fno-pic -mgeneral-regs-only -mstrict-align -fno-stack-protector -Wall -Wextra -I shim"
+          for f in start.S shim.c console.c mmu.c fdt.c loader.c; do
+            clang $CFLAGS -c "shim/$f" -o "obj/${f%.*}.o"
+          done
+          ld.lld -T shim/shim.ld --build-id=none -N -o obj/shim.elf \
+            obj/start.o obj/shim.o obj/console.o obj/mmu.o obj/fdt.o obj/loader.o
+          llvm-objcopy -O binary obj/shim.elf obj/Image
+          END=$(llvm-nm obj/shim.elf | awk '$3 == "_end" { print $1; exit }')
+          echo "shim _end=0x$END"
+          python3 - "$END" <<'PY'
+          import os, sys
+          end = int(sys.argv[1], 16)
+          p = "obj/Image"
+          n = os.path.getsize(p)
+          if end > n:
+              with open(p, "ab") as f:
+                  f.write(b"\0" * (end - n))
+          print("shim size", os.path.getsize(p))
+          PY
+
+      - name: Pack ADT, payload and boot.img
+        run: |
+          set -e
+          python3 tools/mkadt_vince.py artifacts/vince.adt
+          VINCE_CMDLINE='debug=0xc serial=3 cpus=1 keepsyms=1 -noprogress wdt=-1 wdt_test=no_user_checkin rd=mmcroot0 mmcrw=1 rootrw=1 unentitled_ios_sim_launch=1 launchd_unsecure_cache=1 ignition_level=1 vincefix=bluetool vincetouch=0 vincekeys=1'
+          python3 tools/mkpayload_vince.py kernel/kernel.development.vince artifacts/vince.adt artifacts/vince.payload --cmdline "$VINCE_CMDLINE"
+          python3 tools/mkbootimg_vince.py --kernel obj/Image --ramdisk artifacts/vince.payload --out artifacts/vince-boot.img --cmdline "console=null loop.max_part=7"
+          ls -lh artifacts/
+
+      - name: Build HFSX iOS 16 root image
+        run: |
+          set -e
+          sudo bash tools/mkiosroot.sh \
+            /tmp/ipsw/087-86698-044.dmg \
+            /tmp/ipsw/087-86593-047.dmg \
+            /tmp/ipsw/087-86715-047.dmg \
+            artifacts/ios16-root.img 16G
+          sudo fsck.hfsplus -fy artifacts/ios16-root.img | tail -10
+          sudo mkdir -p /mnt/iosroot
+          sudo mount -t hfsplus -o loop,force artifacts/ios16-root.img /mnt/iosroot
+          sudo python3 tools/sweet-root-tweaks.py /mnt/iosroot
+          sudo umount /mnt/iosroot
+          ls -lh artifacts/ios16-root.img
+
+      - name: Compress and split root image
+        run: |
+          set -e
+          zstd -T0 --long=27 -1 artifacts/ios16-root.img -o artifacts/ios16-root.img.zst
+          rm -f artifacts/ios16-root.img
+          split -b 900M -d artifacts/ios16-root.img.zst artifacts/root-part-
+          rm -f artifacts/ios16-root.img.zst
+          cd artifacts && sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          du -sh artifacts
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vince-boot
+          path: |
+            artifacts/vince-boot.img
+            artifacts/vince.adt
+            artifacts/vince.payload
+            artifacts/IPSW_SHA256.txt
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vince-root
+          path: |
+            artifacts/root-part-*
+            artifacts/SHA256SUMS.txt
+          retention-days: 7
+          if-no-files-found: error
