@@ -50,7 +50,8 @@ jobs:
           VER=$(gh release view --repo blacktop/ipsw --json tagName -q .tagName)
           echo "ipsw release: $VER"
           gh release download "$VER" --repo blacktop/ipsw --pattern 'ipsw_*_linux_x86_64.tar.gz' -D /tmp
-          tar xzf /tmp/ipsw_Linux_x86_64.tar.gz -C /tmp ipsw
+          TARBALL=$(ls /tmp/ipsw_*_linux_x86_64.tar.gz | head -1)
+          tar xzf "$TARBALL" -C /tmp ipsw
           /tmp/ipsw img4 im4p extract /tmp/ipsw/Firmware/all_flash/DeviceTree.d22ap.im4p -o research/ipsw-x/d22ap.adt || true
           ls -lh research/ipsw-x/ || true
 
