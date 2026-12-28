@@ -276,7 +276,7 @@ def build_vince_adt(seed=None):
         ('timebase-frequency', u32(TIMEBASE)),
         ('#address-cells', u32(2)),
         ('#size-cells', u32(2)),
-    ], [chosen, defaults, cpus, arm_io, fbcon, buttons, pram] + product)
+    ], [chosen, defaults, cpus, arm_io] + ([] if os.environ.get("VINCE_NO_FBCON") == "1" else [fbcon]) + [buttons, pram] + product)
 
     return root
 

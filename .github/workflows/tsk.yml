@@ -1,0 +1,30 @@
+name: Build static SleuthKit ARM64
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq autoconf automake libtool make g++ pkg-config zlib1g-dev libbz2-dev curl
+      - name: Build static fls/icat
+        run: |
+          cd /tmp
+          curl -fsSL https://github.com/sleuthkit/sleuthkit/releases/download/sleuthkit-4.12.1/sleuthkit-4.12.1.tar.gz -o tsk.tar.gz
+          tar xzf tsk.tar.gz
+          cd sleuthkit-4.12.1
+          ./configure --enable-static --disable-shared CFLAGS="-O2 -static" LDFLAGS="-static" --disable-java --disable-python
+          make -j4
+          cd tools/fstools
+          file fls icat
+          ldd fls || true
+          mkdir -p /tmp/tsk-out
+          cp fls icat /tmp/tsk-out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tsk-arm64-static
+          path: /tmp/tsk-out/*
+          retention-days: 7
