@@ -1,4 +1,4 @@
-name: Build static SleuthKit ARM64
+name: Build SleuthKit ARM64 + glibc libs
 on:
   workflow_dispatch:
 
@@ -10,22 +10,24 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq autoconf automake libtool make g++ pkg-config zlib1g-dev libbz2-dev curl
-      - name: Build static fls/icat
+      - name: Build fls/icat and collect glibc runtime
         run: |
           cd /tmp
           curl -fsSL https://github.com/sleuthkit/sleuthkit/releases/download/sleuthkit-4.12.1/sleuthkit-4.12.1.tar.gz -o tsk.tar.gz
           tar xzf tsk.tar.gz
           cd sleuthkit-4.12.1
           ./configure --enable-static --disable-shared --disable-java --disable-python CFLAGS="-O2"
-          make -j4 LDFLAGS="-static"
-          cd tools/fstools
-          file fls icat
-          if readelf -l fls | grep -q INTERP; then echo "NOT STATIC"; exit 1; fi
-          if readelf -l icat | grep -q INTERP; then echo "NOT STATIC"; exit 1; fi
+          make -j4
           mkdir -p /tmp/tsk-out
-          cp fls icat /tmp/tsk-out/
+          cp tools/fstools/fls tools/fstools/icat /tmp/tsk-out/
+          cp /lib/ld-linux-aarch64.so.1 /tmp/tsk-out/
+          for lib in $(ldd /tmp/tsk-out/fls /tmp/tsk-out/icat | awk '/=> \// {print $3}' | sort -u); do
+            cp "$lib" /tmp/tsk-out/
+          done
+          ldd /tmp/tsk-out/fls
+          ls -lh /tmp/tsk-out/
       - uses: actions/upload-artifact@v4
         with:
-          name: tsk-arm64-static
+          name: tsk-arm64-bundle
           path: /tmp/tsk-out/*
           retention-days: 7
