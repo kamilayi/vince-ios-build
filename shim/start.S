@@ -30,6 +30,20 @@ _start:
 	b	.Lsecondary_park
 
 .Lprimary_cpu:
+	/*
+	 * Immediate visual probe: fill top 400 lines of the continuous-splash
+	 * framebuffer (0x90001000, 1080*3 stride) with solid BRIGHT GREEN
+	 * before any C code, MMU, or stack setup. Proves shim execution.
+	 */
+	movz	x1, #0x1000
+	movk	x1, #0x9000, lsl #16
+	mov	w2, #0x0000ff00		/* RGB888 little-endian: G=0xff */
+	mov	w3, #(1080 * 3 * 400 / 4)
+1:	str	w2, [x1], #4
+	subs	w3, w3, #1
+	b.ne	1b
+	dsb	sy
+
 	/* Ensure we are in EL1; if entered at EL2, drop gracefully */
 	mrs	x1, CurrentEL
 	lsr	x1, x1, #2

@@ -1,0 +1,51 @@
+name: diag-vince-shim
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile shim with early green visual probe
+        run: |
+          set -e
+          CFLAGS="--target=aarch64-none-elf -O2 -ffreestanding -nostdlib -fno-pic -mgeneral-regs-only -mstrict-align -fno-stack-protector -Wall -Wextra -I shim"
+          for f in start.S shim.c console.c mmu.c fdt.c loader.c; do
+            clang $CFLAGS -c "shim/$f" -o "obj/${f%.*}.o"
+          done
+          ld.lld -T shim/shim.ld --build-id=none -N -o obj/shim.elf \
+            obj/start.o obj/shim.o obj/console.o obj/mmu.o obj/fdt.o obj/loader.o
+          llvm-objcopy -O binary obj/shim.elf obj/Image
+          END=$(llvm-nm obj/shim.elf | awk '$3 == "_end" { print $1; exit }')
+          echo "shim _end=0x$END"
+          python3 - "$END" <<'PY'
+          import os, sys
+          end = int(sys.argv[1], 16)
+          p = "obj/Image"
+          n = os.path.getsize(p)
+          if end > n:
+              with open(p, "ab") as f:
+                  f.write(b"\0" * (end - n))
+          print("shim size", os.path.getsize(p))
+          PY
+          sha256sum obj/Image
+
+      - name: Pack diagnostic boot.img
+        run: |
+          set -e
+          python3 tools/mkadt_vince.py artifacts/vince.adt
+          python3 tools/mkbootimg_vince.py --kernel obj/Image --ramdisk artifacts/vince.adt \
+            --out artifacts/diag-boot.img --cmdline "console=null loop.max_part=7"
+          sha256sum artifacts/diag-boot.img
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: diag-boot
+          path: |
+            artifacts/diag-boot.img
+            obj/Image
+          retention-days: 3
