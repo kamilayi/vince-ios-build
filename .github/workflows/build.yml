@@ -17,7 +17,8 @@ jobs:
           if ! sudo apt-get install -y -qq apfs-fuse; then
             echo "apfs-fuse not in apt, building from source"
             sudo apt-get install -y -qq cmake libfuse3-dev libbz2-dev liblzma-dev libzstd-dev liblz4-dev libicu-dev libssl-dev libcrypto++-dev
-            git clone --depth 1 https://github.com/sgan81/apfs-fuse.git /tmp/apfs-src
+            git clone --depth 1 --recurse-submodules https://github.com/sgan81/apfs-fuse.git /tmp/apfs-src
+            git -C /tmp/apfs-src submodule update --init --recursive
             cmake -S /tmp/apfs-src -B /tmp/apfs-build -DCMAKE_BUILD_TYPE=Release
             cmake --build /tmp/apfs-build -j"$(nproc)"
             sudo cmake --install /tmp/apfs-build
