@@ -38,7 +38,8 @@ _start:
 	movz	x1, #0x1000
 	movk	x1, #0x9000, lsl #16
 	mov	w2, #0x0000ff00		/* RGB888 little-endian: G=0xff */
-	mov	w3, #(1080 * 3 * 400 / 4)
+	movz	w3, #0xf1a0
+	movk	w3, #0x4, lsl #16		/* 324000 words = 400 lines */
 1:	str	w2, [x1], #4
 	subs	w3, w3, #1
 	b.ne	1b
