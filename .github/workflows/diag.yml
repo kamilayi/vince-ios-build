@@ -13,6 +13,8 @@ jobs:
       - name: Compile shim with early green visual probe
         run: |
           set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang lld llvm
           mkdir -p obj artifacts
           CFLAGS="--target=aarch64-none-elf -O2 -ffreestanding -nostdlib -fno-pic -mgeneral-regs-only -mstrict-align -fno-stack-protector -Wall -Wextra -I shim"
           for f in start.S shim.c console.c mmu.c fdt.c loader.c; do
