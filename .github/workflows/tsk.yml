@@ -16,11 +16,12 @@ jobs:
           curl -fsSL https://github.com/sleuthkit/sleuthkit/releases/download/sleuthkit-4.12.1/sleuthkit-4.12.1.tar.gz -o tsk.tar.gz
           tar xzf tsk.tar.gz
           cd sleuthkit-4.12.1
-          ./configure --enable-static --disable-shared CFLAGS="-O2 -static" LDFLAGS="-static" --disable-java --disable-python
-          make -j4
+          ./configure --enable-static --disable-shared --disable-java --disable-python CFLAGS="-O2"
+          make -j4 LDFLAGS="-static"
           cd tools/fstools
           file fls icat
-          ldd fls || true
+          if readelf -l fls | grep -q INTERP; then echo "NOT STATIC"; exit 1; fi
+          if readelf -l icat | grep -q INTERP; then echo "NOT STATIC"; exit 1; fi
           mkdir -p /tmp/tsk-out
           cp fls icat /tmp/tsk-out/
       - uses: actions/upload-artifact@v4
